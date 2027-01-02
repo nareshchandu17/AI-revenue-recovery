@@ -71,3 +71,6 @@ server.log
 
 # other generated artifacts
 /download/
+/agent-ctx/
+/tool-results/
+worklog.md
