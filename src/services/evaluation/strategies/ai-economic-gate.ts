@@ -7,13 +7,14 @@ export class AiEconomicGateStrategy implements EvaluationStrategy {
   version = "1.0.0"
 
   async evaluate(context: EvaluationContext): Promise<StrategyDecision> {
-    const { amountAtRisk, probabilityAssessment, discountPercents } = context
+    const { amountAtRisk, probabilityAssessment, discountPercents, costContext } = context
     
     // Call the actual production economic evaluator
     const bestDecision = evaluateAllCandidates({
       amountAtRisk,
       probabilityAssessment,
-      discountPercents
+      discountPercents,
+      costContext
     })
 
     if (!bestDecision) {

@@ -201,10 +201,24 @@ function assessFailureType(signals: ProbabilitySignals): SignalAdjustment[] {
   const code = signals.failureCode.toUpperCase()
 
   // High-recoverability failures
-  if (code === "TIMED_OUT" || code === "GATEWAY_ERROR") {
+  if (code === "TIMED_OUT" || code === "PAYMENT_TIMED_OUT" || code.includes("TIMEOUT") || code === "GATEWAY_ERROR") {
     adjustments.push({
       factor: { signal: "failure_type", direction: "positive", detail: `Failure type ${code} is typically transient and retryable` },
       delta: 0.8,
+    })
+  } else if (
+    code === "EXPIRED_CARD" ||
+    code === "INVALID_CARD" ||
+    code === "STOLEN_CARD" ||
+    code === "LOST_CARD" ||
+    code === "DO_NOT_HONOR" ||
+    code === "FRAUD" ||
+    code === "PERMANENT_DECLINE" ||
+    code === "CARD_DECLINED"
+  ) {
+    adjustments.push({
+      factor: { signal: "failure_type", direction: "negative", detail: `Failure type ${code} is a hard decline — blind retry unlikely to succeed` },
+      delta: -0.9,
     })
   } else if (code === "BAD_REQUEST" || code === "PAYMENT_ERROR") {
     adjustments.push({

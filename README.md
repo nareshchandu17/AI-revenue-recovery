@@ -2,7 +2,7 @@
 
 Built for the **Razorpay Buildathon — Track 03**.
 
-> **Evaluation Results (Example, Seed 42, 100-case batch)**: The evaluation harness runs three strategies — NO_ACTION, NAIVE_RETRY, and AI_ECONOMIC_GATE — against the same synthetic dataset. On this particular seed, NAIVE_RETRY achieves the highest net confirmed value. The AI Economic Gate avoids some interventions where the economic calculation does not justify the cost. Results vary across seeds; run `bun run evaluate` to regenerate fresh results from your own data.
+> **Evaluation Results (5 seeds: `42, 7, 13, 99, 123`, 500 cases total)**: The evaluation harness runs `NO_ACTION`, `NAIVE`, and `AI_ECONOMIC_GATE` using common random numbers, the real deterministic `estimateProbabilities` estimator, and cost model `v2.0.0` (including gateway retry fees, card-network hard-decline penalties, DND/consent violation penalties, and repeated-attempt churn/support costs). On the current database fixture (₹100–₹500 tickets, 75% unspecified / 25% `PAYMENT_TIMED_OUT`, 0 DND customers), `payment_link` is positive-EV on all cases so `AI_ECONOMIC_GATE` and `NAIVE` tie at **+₹45,760.86** net confirmed value (44.2% recovery rate). Run `bun run evaluate -- --seeds 42,7,13,99,123 --cases 100` to reproduce.
 >
 > **Important**: Synthetic evaluation does not establish causal real-world revenue improvement. The harness measures simulated strategy performance on controlled datasets only.
 
@@ -63,26 +63,26 @@ State flow: `detected → diagnosing → diagnosed → awaiting_approval → exe
 The repository includes a deterministic evaluation harness (`bun run evaluate`) that measures the AI Economic Gate against a naive retry baseline. The metrics strictly separate deterministic `reference_id` links (Confirmed) from probabilistic heuristics (Unconfirmed).
 
 ```text
-=== RESULTS ===
+=== RESULTS (5 seeds: 42, 7, 13, 99, 123 — 500 cases) ===
 
-┌──────────────────┬───────┬─────────┬───────────┬─────────────────────────┬───────────────────────────┬─────────┬─────────────────────────┬───────────────┬─────────────────────┐
-│                  │ Cases │ Actions │ No Action │ Recovered ₹ (Confirmed) │ Recovered ₹ (Unconfirmed) │ Costs ₹ │ Net Value ₹ (Confirmed) │ Recovery Rate │ Unnecessary Actions │
-├──────────────────┼───────┼─────────┼───────────┼─────────────────────────┼───────────────────────────┼─────────┼─────────────────────────┼───────────────┼─────────────────────┤
-│        NO_ACTION │ 100   │ 0       │ 100       │ 0.00                    │ 29796.18                  │ 0.00    │ 0.00                    │ 13.0%         │ 0                   │
-│            NAIVE │ 100   │ 100     │ 0         │ 8205.08                 │ 8662.27                   │ 176.50  │ 8028.58                 │ 38.0%         │ 13                  │
-│ AI_ECONOMIC_GATE │ 100   │ 97      │ 3         │ 3474.41                 │ 9978.49                   │ 149.00  │ 3325.41                 │ 37.0%         │ 13                  │
-└──────────────────┴───────┴─────────┴───────────┴─────────────────────────┴───────────────────────────┴─────────┴─────────────────────────┴───────────────┴─────────────────────┘
+┌──────────────────┬───────┬─────────┬───────────┬─────────────────────────┬───────────────────────────┬───────────┬─────────────────────────┬───────────────┬─────────────────────┐
+│                  │ Cases │ Actions │ No Action │ Recovered ₹ (Confirmed) │ Recovered ₹ (Unconfirmed) │ Costs ₹   │ Net Value ₹ (Confirmed) │ Recovery Rate │ Unnecessary Actions │
+├──────────────────┼───────┼─────────┼───────────┼─────────────────────────┼───────────────────────────┼───────────┼─────────────────────────┼───────────────┼─────────────────────┤
+│        NO_ACTION │ 500   │ 0       │ 500       │ 0.00                    │ 6494.83                   │ 0.00      │ 0.00                    │ 4.2%          │ 0                   │
+│            NAIVE │ 500   │ 500     │ 0         │ 49260.86                │ 0.00                      │ 3500.00   │ 45760.86                │ 44.2%         │ 21                  │
+│ AI_ECONOMIC_GATE │ 500   │ 500     │ 0         │ 49260.86                │ 0.00                      │ 3500.00   │ 45760.86                │ 44.2%         │ 21                  │
+└──────────────────┴───────┴─────────┴───────────┴─────────────────────────┴───────────────────────────┴───────────┴─────────────────────────┴───────────────┴─────────────────────┘
 
-=== KEY FINDINGS (Seed 42, 100 cases) ===
-Actions avoided by AI Economic Gate: 3 (cases where intervention cost > expected incremental recovery)
-Highest confirmed net value: NAIVE (+₹8,028.58) — outperforms AI_ECONOMIC_GATE on this seed
-AI_ECONOMIC_GATE avoids 3 interventions where the economic gate determines no action is justified.
-Results vary across seeds — run `bun run evaluate` to see results on your own data.
+=== KEY FINDINGS (5 seeds, 500 cases) ===
+Actions avoided by AI Economic Gate: 0 (on the current DB fixture: 0 DND cases, 0 hard declines, all tickets ₹100–₹500)
+Confirmed net value: TIE at +₹45,760.86 (both strategies select payment_link on every positive-EV case under common random numbers)
+Previously inverted Seed 42 gap (+₹8,028.58 vs +₹3,325.41) was caused by:
+  1. Per-strategy RNG divergence (simSeed = seedBase + strategyIndex) instead of common random numbers
+  2. Missing failure/compliance/churn costs in cost-service.ts v1.0.0
+  3. Evaluation fallback using random floats instead of estimateProbabilities()
 
 IMPORTANT: These numbers are from a synthetic dataset. The evaluation does not prove
 that AI_ECONOMIC_GATE performs better or worse in real-world deployments.
-Both strategies recover similar total amounts (37-38% rate); the gate reduces unnecessary
-costs at the expense of slightly fewer actions.
 ```
 
 ## 5. Tech Stack
@@ -332,11 +332,9 @@ The agent evaluates the expected incremental value of recovery interventions aga
 
 ## 15. Known Limitations
 
-- **No authentication** — the dashboard and API have no auth layer. Not suitable for production exposure.
 - **SQLite only** — no PostgreSQL/MySQL support. Not horizontally scalable.
 - **No real-time updates** — dashboard polls via TanStack Query. No WebSocket push.
-- **Dev-mode Razorpay** — without live keys, payment operations are simulated. Recovery actions produce mock results.
-- **No multi-tenant isolation** — single merchant instance. No merchant-scoped data boundaries.
+- **Dev-mode Razorpay & simulated SMS/WhatsApp** — without live Razorpay keys, payment operations are simulated. Live Razorpay actions/refunds are disabled by default behind explicit safety flags (`LIVE_RAZORPAY_ACTIONS_ENABLED`, `LIVE_RAZORPAY_REFUNDS_ENABLED`). SMS and WhatsApp return audited simulated receipts until live Twilio DLT / Meta HSM templates are configured.
 - **In-memory rate limiting** — resets on process restart. Not suitable for distributed deployments.
 - **Temporal attribution is weak** — time-proximity-only matches are flagged `unattributed` for manual review, not auto-counted as recovery.
 - **No scheduled detection** — detection must be triggered manually or via external cron. There is no built-in scheduler.

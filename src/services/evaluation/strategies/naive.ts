@@ -7,7 +7,7 @@ export class NaiveStrategy implements EvaluationStrategy {
   version = "1.0.0"
 
   async evaluate(context: EvaluationContext): Promise<StrategyDecision> {
-    const { amountAtRisk, probabilityAssessment, discountPercents } = context
+    const { amountAtRisk, probabilityAssessment, discountPercents, costContext } = context
     const baselineProb = probabilityAssessment.baseline.probability
     const baselineExpected = Math.round(amountAtRisk * baselineProb)
 
@@ -40,7 +40,12 @@ export class NaiveStrategy implements EvaluationStrategy {
     const expectedRecovery = Math.round(amountAtRisk * best.probability)
     const expectedIncrementalRecovery = Math.max(0, expectedRecovery - baselineExpected)
     
-    const costs = calculateInterventionCosts({ action, amountAtRisk, discountPercent: discountPercents?.[action as keyof typeof discountPercents] })
+    const costs = calculateInterventionCosts({
+      action,
+      amountAtRisk,
+      discountPercent: discountPercents?.[action as keyof typeof discountPercents],
+      ...costContext,
+    })
     const interventionCost = costs.interventionCost.monetaryCost
     const incentiveCost = costs.incentiveCost
 

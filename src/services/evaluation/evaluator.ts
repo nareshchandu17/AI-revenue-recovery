@@ -2,6 +2,7 @@ import { db } from "../../lib/db"
 import { SeededRandom } from "../../../scripts/generator/seeded-random"
 import type { EvaluationContext, EvaluationStrategy, StrategyDecision } from "./types"
 import type { ProbabilityAssessment } from "../recovery/probability/types"
+import { estimateProbabilities } from "../recovery/probability/estimator"
 import { assessCustomerValue } from "../recovery/customer-value"
 
 import { NoActionStrategy } from "./strategies/no-action"
@@ -41,6 +42,7 @@ export async function runEvaluation(options: EvaluationOptions) {
     take: sampleSize,
     include: {
       probabilityEstimates: true,
+      recoveryAttempts: { select: { id: true } },
       payment: {
         include: { customer: true }
       }
@@ -86,19 +88,38 @@ export async function runEvaluation(options: EvaluationOptions) {
         modelVersion: baselineEst.modelVersion
       }
     } else {
-      // Deterministic fallback based on case amount and seed
-      const mockRandom = new SeededRandom(seed + parseInt(c.amountAtRisk.toString()))
-      probabilityAssessment = {
-        recoveryCaseId: c.id,
-        computedAt: new Date().toISOString(),
-        baseline: { action: "no_action", probability: mockRandom.float(0.05, 0.2), confidence: 0.5, factors: [], modelVersion: "synthetic-fallback" },
-        interventions: [
-          { action: "retry_payment", probability: mockRandom.float(0.1, 0.4), confidence: 0.8, factors: [], modelVersion: "synthetic-fallback" },
-          { action: "send_reminder", probability: mockRandom.float(0.1, 0.3), confidence: 0.6, factors: [], modelVersion: "synthetic-fallback" },
-          { action: "payment_link", probability: mockRandom.float(0.2, 0.6), confidence: 0.7, factors: [], modelVersion: "synthetic-fallback" }
-        ],
-        modelVersion: "synthetic-fallback"
-      }
+      // Use the real deterministic production probability estimator
+      const ageHours = Math.max(
+        0,
+        (Date.now() - c.detectedAt.getTime()) / (1000 * 60 * 60)
+      )
+      probabilityAssessment = estimateProbabilities(c.id, {
+        amountAtRisk: c.amountAtRisk,
+        category: c.category,
+        priority: c.priority,
+        ageHours,
+        existingRecoveryScore: Math.round((c.recoveryProbability ?? 0.5) * 100),
+        customerSuccessRate: 0.5,
+        customerSuccessfulPayments: 1,
+        customerFailedPayments: 1,
+        customerHistoricalSpend: c.amountAtRisk,
+        customerAvgTransactionValue: c.amountAtRisk,
+        customerLastSuccessHoursAgo: null,
+        customerValueWeight:
+          customerTier === "very_high"
+            ? 1.5
+            : customerTier === "high"
+              ? 1.25
+              : customerTier === "low"
+                ? 0.75
+                : 1.0,
+        failureCode: c.payment?.failureCode ?? "",
+        failureReason: c.payment?.failureReason ?? "",
+        paymentMethod: c.payment?.method ?? null,
+        previousAttemptCount: c.recoveryAttempts?.length ?? 0,
+        previousAttemptActions: [],
+        previousAttemptSuccessCount: 0,
+      })
     }
 
     const context: EvaluationContext = {
@@ -107,6 +128,11 @@ export async function runEvaluation(options: EvaluationOptions) {
       probabilityAssessment,
       customerTier,
       discountPercents: { offer_discount: 10 }, // synthetic 10% discount assumption
+      costContext: {
+        failureCode: c.payment?.failureCode ?? null,
+        previousAttemptCount: c.recoveryAttempts?.length ?? 0,
+        doNotContact: c.payment?.customer?.doNotContact ?? false,
+      },
       seedBase: r.int(1, 999999)
     }
 
@@ -123,11 +149,9 @@ export async function runEvaluation(options: EvaluationOptions) {
     for (const strategy of STRATEGIES) {
       const decision = await strategy.evaluate(context)
       
-      // 5. Simulate Outcome
-      // Create a deterministic seeded random specific to this case and strategy action
-      // so it's perfectly reproducible and doesn't drift if strategy order changes.
-      const simSeed = context.seedBase + STRATEGIES.indexOf(strategy)
-      const simRandom = new SeededRandom(simSeed)
+      // 5. Simulate Outcome using common random numbers (context.seedBase)
+      // so differences reflect strategy decisions rather than RNG luck.
+      const simRandom = new SeededRandom(context.seedBase)
       
       let trueProbability = probabilityAssessment.baseline.probability
       if (decision.action !== "no_action") {
@@ -143,9 +167,8 @@ export async function runEvaluation(options: EvaluationOptions) {
       // Assume a successful recovery recovers a deterministic portion of the amount at risk
       const simulatedRecoveredAmount = isSuccess ? Math.round(c.amountAtRisk * simRandom.float(0.8, 1.0)) : 0
       
-      // Consider an action unnecessary if baseline would have likely recovered it anyway
-      // For evaluation tracking, we say it's unnecessary if NO_ACTION would have succeeded.
-      const baselineSimRandom = new SeededRandom(context.seedBase + 0) // 0 is index for NO_ACTION
+      // Consider an action unnecessary if baseline (no_action) would have succeeded anyway.
+      const baselineSimRandom = new SeededRandom(context.seedBase)
       const baselineRoll = baselineSimRandom.next()
       const baselineWouldSucceed = baselineRoll <= probabilityAssessment.baseline.probability
       

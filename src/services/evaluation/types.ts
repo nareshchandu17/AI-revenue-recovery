@@ -1,6 +1,7 @@
 import type { RecoveryCase } from "@prisma/client"
 import type { AgentAction } from "../recovery/agent/types"
 import type { ProbabilityAssessment } from "../recovery/probability/types"
+import type { CostContext } from "../economic/cost-service"
 
 export interface EvaluationContext {
   caseRecord: RecoveryCase
@@ -9,6 +10,8 @@ export interface EvaluationContext {
   probabilityAssessment: ProbabilityAssessment
   customerTier: "low" | "normal" | "high" | "very_high"
   discountPercents: Record<string, number>
+  /** Payment/compliance/attempt context used by the cost model */
+  costContext?: CostContext
   // A deterministic random generator source for simulation purposes, seeded per-run
   seedBase: number
 }

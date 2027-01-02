@@ -18,43 +18,56 @@ function parseArgs(args: string[]) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2))
-  const seed = (args.seed as number) ?? 42
   const casesCount = (args.cases as number) ?? 100
+  const seeds: number[] =
+    typeof args.seeds === "string"
+      ? args.seeds
+          .split(",")
+          .map((s) => Number(s.trim()))
+          .filter((n) => Number.isFinite(n))
+      : [(args.seed as number) ?? 42]
 
   console.log(`=== Running Evaluation Harness ===`)
-  console.log(`Seed: ${seed}, Cases: ${casesCount}`)
-  console.log(`Working... (this uses synthetic probabilities to determine deterministic outcomes)`)
+  console.log(`Seeds: [${seeds.join(", ")}], Cases/Seed: ${casesCount} (Total: ${seeds.length * casesCount})`)
 
-  const run = await runEvaluation({ seed, sampleSize: casesCount })
+  const allStrategyResults: Record<string, any[]> = {}
 
-  const strategies = Array.from(new Set(run.results.flatMap(r => r.strategyResults.map(s => s.strategyName))))
-  
+  for (const seed of seeds) {
+    const run = await runEvaluation({ seed, sampleSize: casesCount })
+    for (const r of run.results) {
+      for (const s of r.strategyResults) {
+        if (!allStrategyResults[s.strategyName]) {
+          allStrategyResults[s.strategyName] = []
+        }
+        allStrategyResults[s.strategyName].push(s)
+      }
+    }
+  }
+
+  const strategies = Object.keys(allStrategyResults)
   const metrics: Record<string, any> = {}
 
   for (const strategy of strategies) {
-    const sResults = run.results.flatMap(r => r.strategyResults).filter(s => s.strategyName === strategy)
-    
+    const sResults = allStrategyResults[strategy]
     const actionsTaken = sResults.filter(s => s.action !== "no_action").length
-    
-    let deterministicRecovered = 0;
-    let heuristicRecovered = 0;
+
+    let deterministicRecovered = 0
+    let heuristicRecovered = 0
 
     for (const s of sResults) {
       if (s.simulatedRecoveredAmount > 0) {
-        // Deterministic actions vs heuristic fallback
         if (["payment_link", "retry_payment"].includes(s.action)) {
-          deterministicRecovered += s.simulatedRecoveredAmount;
+          deterministicRecovered += s.simulatedRecoveredAmount
         } else {
-          heuristicRecovered += s.simulatedRecoveredAmount;
+          heuristicRecovered += s.simulatedRecoveredAmount
         }
       }
     }
 
-    const recoveredAmount = deterministicRecovered + heuristicRecovered;
     const interventionCost = sResults.reduce((acc, curr) => acc + (curr.interventionCost ?? 0), 0)
     const incentiveCost = sResults.reduce((acc, curr) => acc + (curr.incentiveCost ?? 0), 0)
     const totalCost = interventionCost + incentiveCost
-    const netValue = deterministicRecovered - totalCost // We only base net value on deterministic
+    const netValue = deterministicRecovered - totalCost
     const unnecessaryActions = sResults.filter(s => s.isUnnecessary).length
     const noActionCount = sResults.filter(s => s.action === "no_action").length
 
@@ -72,7 +85,7 @@ async function main() {
   }
 
   // Print results
-  console.log(`\n=== RESULTS ===\n`)
+  console.log(`\n=== RESULTS (${seeds.length} seed${seeds.length === 1 ? "" : "s"}, ${seeds.length * casesCount} cases) ===\n`)
   console.table(metrics)
 
   const aiNet = parseFloat(metrics["AI_ECONOMIC_GATE"]["Net Value ₹ (Confirmed)"])

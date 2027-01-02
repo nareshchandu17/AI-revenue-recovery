@@ -1,6 +1,6 @@
 import type { AgentAction } from "../recovery/agent/types"
 import type { InterventionProbability, ProbabilityAssessment } from "../recovery/probability/types"
-import { calculateInterventionCosts } from "./cost-service"
+import { calculateInterventionCosts, type CostContext } from "./cost-service"
 import type { EconomicEvaluation } from "./types"
 import { ECONOMIC_MODEL_VERSION, ECONOMIC_CONFIG } from "./types"
 import { DEFAULT_MERCHANT_POLICY } from "../recovery/agent/policy"
@@ -10,6 +10,8 @@ export interface EvaluateParams {
   probabilityAssessment: ProbabilityAssessment
   /** Used for calculating discount costs if applicable */
   discountPercents?: Partial<Record<AgentAction, number>>
+  /** Optional payment/risk context for failure, compliance, and churn costs */
+  costContext?: CostContext
 }
 
 export interface CandidateEvaluation extends EconomicEvaluation {
@@ -24,7 +26,8 @@ export function evaluateAction(
   amountAtRisk: number,
   baselineProbability: number,
   interventionProbability: number,
-  discountPercent?: number
+  discountPercent?: number,
+  costContext?: CostContext
 ): EconomicEvaluation {
   // If inputs are missing or invalid
   if (amountAtRisk === undefined || baselineProbability === undefined || interventionProbability === undefined) {
@@ -53,6 +56,7 @@ export function evaluateAction(
     action,
     amountAtRisk,
     discountPercent,
+    ...costContext,
   })
 
   // 4. Net Expected Value
@@ -92,7 +96,7 @@ export function evaluateAction(
  * along with its evaluation. Treats NO_ACTION as the baseline.
  */
 export function evaluateAllCandidates(params: EvaluateParams): CandidateEvaluation | null {
-  const { amountAtRisk, probabilityAssessment, discountPercents = {} } = params
+  const { amountAtRisk, probabilityAssessment, discountPercents = {}, costContext } = params
   
   if (amountAtRisk <= 0) {
     return null
@@ -114,7 +118,8 @@ export function evaluateAllCandidates(params: EvaluateParams): CandidateEvaluati
       amountAtRisk,
       baselineProbability,
       candidate.prob,
-      discountPercents[candidate.action]
+      discountPercents[candidate.action],
+      costContext
     )
 
     // Skip if insufficient data
